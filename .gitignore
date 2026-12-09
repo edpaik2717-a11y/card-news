@@ -1,0 +1,4 @@
+.env
+*.log
+uploaded_urls.json
+__pycache__/
