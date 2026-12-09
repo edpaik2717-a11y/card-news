@@ -1,10 +1,12 @@
 """
 카드뉴스 세트 1개(이미지 7장)를 인스타그램 캐러셀로 발행.
-"인스타그램 로그인 방식" API(graph.instagram.com) 사용 → 페이스북 페이지·비즈니스 포트폴리오 불필요.
+토큰 종류에 따라 자동으로 API 주소를 고름
+  - EAA...  : 페이스북 페이지 방식 (graph.facebook.com). 페이지 액세스 토큰 권장(만료 없음)
+  - IGAA... : 인스타그램 로그인 방식 (graph.instagram.com). 60일 토큰
 
 필요한 환경변수 (GitHub Secrets)
-  IG_ACCESS_TOKEN   (필수) 인스타그램 장기 액세스 토큰 (IGAA... 로 시작)
-  IG_USER_ID        (선택) 인스타그램 계정 ID (숫자). 없으면 토큰으로 자동 조회
+  IG_ACCESS_TOKEN   (필수) 위 둘 중 하나
+  IG_USER_ID        (선택) 인스타그램 비즈니스 계정 ID (숫자). 없으면 토큰으로 자동 조회
 
 사용법
   python instagram.py --check       토큰·계정 확인
@@ -25,7 +27,7 @@ import requests
 
 from publisher import BASE_DIR, log
 
-GRAPH = "https://graph.instagram.com/" + os.getenv("IG_API_VERSION", "v27.0")
+API_VERSION = os.getenv("IG_API_VERSION", "v27.0")
 CONTENT_FILE = BASE_DIR / "content.json"
 STATE_FILE = BASE_DIR / "ig_state.json"
 CAPTION_LIMIT = 2200
@@ -41,12 +43,15 @@ class InstagramClient:
         self.token = os.getenv("IG_ACCESS_TOKEN", "").strip()
         if not self.token:
             raise InstagramError("IG_ACCESS_TOKEN 이 없습니다. GitHub Secrets 에 등록해 주세요.")
+        self.facebook = self.token.startswith("EAA")
+        host = "graph.facebook.com" if self.facebook else "graph.instagram.com"
+        self.graph = f"https://{host}/{API_VERSION}"
         uid = os.getenv("IG_USER_ID", "").strip()
         self.user_id = uid if uid.isdigit() else self.whoami()["user_id"]
 
     def _req(self, method, path, **params):
         params["access_token"] = self.token
-        url = f"{GRAPH}/{path}"
+        url = f"{self.graph}/{path}"
         for attempt in range(3):
             r = requests.request(method, url, params=params if method == "GET" else None,
                                  data=params if method == "POST" else None, timeout=60)
@@ -58,7 +63,18 @@ class InstagramClient:
             raise InstagramError(f"{method} {path} 실패: {r.status_code} {r.text[:500]}")
 
     def whoami(self):
-        return self._req("GET", "me", fields="user_id,username,account_type")
+        if not self.facebook:
+            return self._req("GET", "me", fields="user_id,username,account_type")
+        # 페이지 토큰: me = 페이지 / 사용자 토큰: me/accounts 의 페이지들
+        me = self._req("GET", "me", fields="instagram_business_account{id,username}")
+        pages = [me] if "instagram_business_account" in me else \
+            self._req("GET", "me/accounts", fields="name,instagram_business_account{id,username}").get("data", [])
+        for page in pages:
+            ig = page.get("instagram_business_account")
+            if ig:
+                return {"user_id": ig["id"], "username": ig.get("username"), "account_type": "페이스북 페이지 연결"}
+        raise InstagramError("페이스북 페이지에 연결된 인스타그램 계정을 찾지 못했습니다. "
+                             "인스타 계정을 페이지에 연결했는지, 토큰 권한(instagram_basic, pages_show_list)을 확인해 주세요.")
 
     def publishing_limit(self):
         try:
