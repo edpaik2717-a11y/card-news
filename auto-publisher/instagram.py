@@ -31,7 +31,7 @@ API_VERSION = os.getenv("IG_API_VERSION", "v27.0")
 CONTENT_FILE = BASE_DIR / "content.json"
 STATE_FILE = BASE_DIR / "ig_state.json"
 CAPTION_LIMIT = 2200
-HASHTAG_LIMIT = 30
+HASHTAG_LIMIT = 5
 
 
 class InstagramError(Exception):
