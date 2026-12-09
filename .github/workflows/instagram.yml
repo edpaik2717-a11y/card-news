@@ -1,0 +1,108 @@
+# 매일 오전 9시 10분(KST)에 카드뉴스 세트 1개를 인스타그램 캐러셀로 발행합니다.
+# PC가 꺼져 있어도 GitHub 서버에서 실행됩니다. (Threads 발행과는 따로 돌아감)
+#
+# 필요한 Secrets (Settings → Secrets and variables → Actions):
+#   IG_ACCESS_TOKEN  (필수) 인스타그램 장기 액세스 토큰 (IGAA... 로 시작)
+#   IG_USER_ID       (선택) 인스타그램 계정 ID (숫자). 없으면 자동 조회
+#   GH_PAT           (선택) 토큰 자동 갱신용. 이 레포 "Secrets: Read and write" 권한의 fine-grained 토큰
+#
+# 발행 순서는 auto-publisher/ig_state.json 에 기록되고, 발행 후 자동으로 커밋됩니다.
+
+name: Instagram 자동발행
+
+on:
+  schedule:
+    - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "실제 게시 없이 미리보기만"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instagram-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: auto-publisher
+    env:
+      TZ: Asia/Seoul
+      PYTHONIOENCODING: utf-8
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: auto-publisher/requirements.txt
+
+      - name: 패키지 설치
+        run: pip install -r requirements.txt
+
+      - name: 토큰 확인
+        if: ${{ env.IG_ACCESS_TOKEN != '' }}
+        run: python instagram.py --check
+
+      - name: 인스타 토큰 갱신 (GH_PAT 있을 때만)
+        if: ${{ github.event_name == 'schedule' || !inputs.dry_run }}
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            echo "GH_PAT 없음 → 토큰 자동 갱신 건너뜀 (60일마다 직접 갱신 필요)"
+            exit 0
+          fi
+          NEW=$(curl -sS --get "https://graph.instagram.com/refresh_access_token" \
+                  --data-urlencode "grant_type=ig_refresh_token" \
+                  --data-urlencode "access_token=$IG_ACCESS_TOKEN" \
+                | python -c "import sys,json; print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null || true)
+          if [ -z "$NEW" ]; then
+            echo "토큰 갱신 건너뜀 (발급 24시간 이내이거나 일시 오류). 기존 토큰으로 계속 진행."
+            exit 0
+          fi
+          echo "::add-mask::$NEW"
+          GH_TOKEN="$GH_PAT" gh secret set IG_ACCESS_TOKEN --body "$NEW" --repo "${{ github.repository }}"
+          echo "IG_ACCESS_TOKEN=$NEW" >> "$GITHUB_ENV"
+          echo "토큰 갱신 완료"
+
+      - name: 발행 미리보기 (dry-run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          python instagram.py --status
+          python instagram.py --dry-run
+
+      - name: 다음 세트 발행
+        if: ${{ github.event_name == 'schedule' || !inputs.dry_run }}
+        run: |
+          python instagram.py --status
+          python instagram.py --once
+
+      - name: 발행 상태(ig_state.json) 커밋
+        if: ${{ always() && (github.event_name == 'schedule' || !inputs.dry_run) }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ig_state.json 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "ig_state.json 변경 없음"
+            exit 0
+          fi
+          git commit -m "Instagram 발행 상태 업데이트 ($(date +%F))"
+          for i in 1 2 3; do
+            git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep 10
+          done
+          exit 1

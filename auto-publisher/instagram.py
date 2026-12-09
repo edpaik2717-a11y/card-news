@@ -1,0 +1,224 @@
+"""
+카드뉴스 세트 1개(이미지 7장)를 인스타그램 캐러셀로 발행.
+"인스타그램 로그인 방식" API(graph.instagram.com) 사용 → 페이스북 페이지·비즈니스 포트폴리오 불필요.
+
+필요한 환경변수 (GitHub Secrets)
+  IG_ACCESS_TOKEN   (필수) 인스타그램 장기 액세스 토큰 (IGAA... 로 시작)
+  IG_USER_ID        (선택) 인스타그램 계정 ID (숫자). 없으면 토큰으로 자동 조회
+
+사용법
+  python instagram.py --check       토큰·계정 확인
+  python instagram.py --status      진행 상황
+  python instagram.py --dry-run     실제 게시 없이 다음 세트 확인
+  python instagram.py --once        다음 세트 1개 발행 (하루 1번)
+  python instagram.py --set 3       특정 세트 즉시 발행 (순서 상태는 안 바뀜)
+  python instagram.py --reset       세트 1부터 다시
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import time
+
+import requests
+
+from publisher import BASE_DIR, log
+
+GRAPH = "https://graph.instagram.com/" + os.getenv("IG_API_VERSION", "v27.0")
+CONTENT_FILE = BASE_DIR / "content.json"
+STATE_FILE = BASE_DIR / "ig_state.json"
+CAPTION_LIMIT = 2200
+HASHTAG_LIMIT = 30
+
+
+class InstagramError(Exception):
+    pass
+
+
+class InstagramClient:
+    def __init__(self):
+        self.token = os.getenv("IG_ACCESS_TOKEN", "").strip()
+        if not self.token:
+            raise InstagramError("IG_ACCESS_TOKEN 이 없습니다. GitHub Secrets 에 등록해 주세요.")
+        uid = os.getenv("IG_USER_ID", "").strip()
+        self.user_id = uid if uid.isdigit() else self.whoami()["user_id"]
+
+    def _req(self, method, path, **params):
+        params["access_token"] = self.token
+        url = f"{GRAPH}/{path}"
+        for attempt in range(3):
+            r = requests.request(method, url, params=params if method == "GET" else None,
+                                 data=params if method == "POST" else None, timeout=60)
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code >= 500 and attempt < 2:
+                time.sleep(5 * (attempt + 1))
+                continue
+            raise InstagramError(f"{method} {path} 실패: {r.status_code} {r.text[:500]}")
+
+    def whoami(self):
+        return self._req("GET", "me", fields="user_id,username,account_type")
+
+    def publishing_limit(self):
+        try:
+            data = self._req("GET", f"{self.user_id}/content_publishing_limit", fields="quota_usage,config")
+            return data.get("data", [{}])[0]
+        except InstagramError:
+            return {}
+
+    def wait_ready(self, container_id, timeout=300):
+        start = time.time()
+        while time.time() - start < timeout:
+            status = self._req("GET", container_id, fields="status_code").get("status_code")
+            if status == "FINISHED":
+                return
+            if status in ("ERROR", "EXPIRED"):
+                raise InstagramError(f"컨테이너 {container_id} 상태 {status}")
+            time.sleep(10)
+        raise InstagramError(f"컨테이너 {container_id} 준비 시간 초과")
+
+    def post_carousel(self, image_urls, caption):
+        if not 2 <= len(image_urls) <= 10:
+            raise InstagramError("인스타 캐러셀은 이미지 2~10장이어야 합니다.")
+        children = []
+        for i, url in enumerate(image_urls, 1):
+            res = self._req("POST", f"{self.user_id}/media", image_url=url, is_carousel_item="true")
+            log(f"  이미지 컨테이너 {i}/{len(image_urls)} 생성: {res['id']}")
+            children.append(res["id"])
+        for cid in children:
+            self.wait_ready(cid)
+        res = self._req("POST", f"{self.user_id}/media",
+                        media_type="CAROUSEL", children=",".join(children), caption=caption)
+        carousel_id = res["id"]
+        self.wait_ready(carousel_id)
+        return self._req("POST", f"{self.user_id}/media_publish", creation_id=carousel_id)["id"]
+
+    def permalink(self, media_id):
+        try:
+            return self._req("GET", media_id, fields="permalink").get("permalink")
+        except InstagramError:
+            return None
+
+
+def build_caption(set_data):
+    ig = set_data["instagram"]
+    tags = ig.get("hashtags", [])
+    caption = ig["caption"].rstrip() + ("\n.\n.\n" + " ".join(tags) if tags else "")
+    if len(caption) > CAPTION_LIMIT:
+        raise InstagramError(f"세트 {set_data['set']} 캡션이 {CAPTION_LIMIT}자를 넘습니다 ({len(caption)}자).")
+    if len(tags) > HASHTAG_LIMIT:
+        raise InstagramError(f"세트 {set_data['set']} 해시태그가 {HASHTAG_LIMIT}개를 넘습니다.")
+    return caption
+
+
+def load_sets():
+    return json.loads(CONTENT_FILE.read_text(encoding="utf-8"))["sets"]
+
+
+def load_state():
+    if STATE_FILE.exists():
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    return {"next_index": 0, "last_published_date": None, "history": []}
+
+
+def save_state(state):
+    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def check_images(urls):
+    bad = []
+    for u in urls:
+        try:
+            r = requests.head(u, timeout=20, allow_redirects=True)
+            if r.status_code != 200:
+                bad.append(f"{u} ({r.status_code})")
+        except requests.RequestException as e:
+            bad.append(f"{u} ({e.__class__.__name__})")
+    if bad:
+        raise InstagramError("열리지 않는 이미지 주소가 있습니다:\n  " + "\n  ".join(bad))
+
+
+def publish_set(set_data, dry_run=False):
+    urls = set_data["instagram"]["image_urls"]
+    caption = build_caption(set_data)
+    log(f"[인스타] 세트 {set_data['set']} — {set_data['title']}")
+    check_images(urls)
+    if dry_run:
+        log(f"  [DRY RUN] 이미지 {len(urls)}장 확인 완료, 캡션 {len(caption)}자, "
+            f"해시태그 {len(set_data['instagram'].get('hashtags', []))}개")
+        print("-" * 40 + "\n" + caption + "\n" + "-" * 40, flush=True)
+        return {"media_id": "dry-run"}
+    client = InstagramClient()
+    media_id = client.post_carousel(urls, caption)
+    link = client.permalink(media_id)
+    log(f"  ✅ 게시 완료: {media_id} {link or ''}")
+    return {"media_id": media_id, "permalink": link}
+
+
+def run_next(dry_run=False):
+    sets, state = load_sets(), load_state()
+    today = dt.date.today().isoformat()
+    if state["next_index"] >= len(sets):
+        log(f"[인스타] {len(sets)}세트 모두 발행 완료. 새 세트를 content.json 에 추가해 주세요.")
+        return 0
+    if not dry_run and state["last_published_date"] == today:
+        log(f"[인스타] 오늘({today})은 이미 발행했습니다. 건너뜀.")
+        return 0
+    set_data = sets[state["next_index"]]
+    result = publish_set(set_data, dry_run=dry_run)
+    if dry_run:
+        return 0
+    state["history"].append({"set": set_data["set"], "date": today, **result})
+    state["next_index"] += 1
+    state["last_published_date"] = today
+    save_state(state)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="SNS펌핑 카드뉴스 인스타그램 자동 발행")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--once", action="store_true")
+    g.add_argument("--dry-run", action="store_true")
+    g.add_argument("--set", type=int)
+    g.add_argument("--check", action="store_true")
+    g.add_argument("--status", action="store_true")
+    g.add_argument("--reset", action="store_true")
+    a = ap.parse_args()
+
+    if a.check:
+        c = InstagramClient()
+        me = c.whoami()
+        print(f"✅ 토큰 정상 — @{me.get('username')} ({me.get('account_type')}, id: {c.user_id})")
+        lim = c.publishing_limit()
+        if lim:
+            print(f"   최근 24시간 API 게시 수: {lim.get('quota_usage')}")
+        return 0
+    if a.status:
+        s, sets = load_state(), load_sets()
+        print(f"[인스타] 발행 완료: {s['next_index']}/{len(sets)}세트, 마지막 발행일: {s['last_published_date']}")
+        if s["next_index"] < len(sets):
+            nxt = sets[s["next_index"]]
+            print(f"[인스타] 다음 발행: 세트 {nxt['set']} — {nxt['title']}")
+        return 0
+    if a.reset:
+        save_state({"next_index": 0, "last_published_date": None, "history": []})
+        print("[인스타] 세트 1부터 다시 시작하도록 초기화했습니다.")
+        return 0
+    if a.set:
+        sets = {s["set"]: s for s in load_sets()}
+        if a.set not in sets:
+            print(f"세트 번호는 {min(sets)}~{max(sets)} 입니다.")
+            return 1
+        publish_set(sets[a.set])
+        return 0
+    return run_next(dry_run=a.dry_run)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except InstagramError as e:
+        log(f"❌ {e}")
+        sys.exit(1)
