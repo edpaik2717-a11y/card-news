@@ -13,6 +13,10 @@ name: Instagram 자동발행
 on:
   schedule:
     - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+  pull_request:            # PR 에서는 토큰·계정 확인만 (게시 안 함)
+    paths:
+      - "auto-publisher/instagram.py"
+      - ".github/workflows/instagram.yml"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -57,7 +61,7 @@ jobs:
         run: python instagram.py --check
 
       - name: 인스타 토큰 갱신 (GH_PAT 있을 때만)
-        if: ${{ github.event_name == 'schedule' || !inputs.dry_run }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
@@ -86,13 +90,13 @@ jobs:
           python instagram.py --dry-run
 
       - name: 다음 세트 발행
-        if: ${{ github.event_name == 'schedule' || !inputs.dry_run }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
         run: |
           python instagram.py --status
           python instagram.py --once
 
       - name: 발행 상태(ig_state.json) 커밋
-        if: ${{ always() && (github.event_name == 'schedule' || !inputs.dry_run) }}
+        if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

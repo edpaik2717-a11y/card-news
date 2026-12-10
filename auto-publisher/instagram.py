@@ -207,6 +207,14 @@ def main():
         c = InstagramClient()
         me = c.whoami()
         print(f"✅ 토큰 정상 — @{me.get('username')} ({me.get('account_type')}, id: {c.user_id})")
+        if c.facebook:
+            try:
+                info = c._req("GET", "debug_token", input_token=c.token).get("data", {})
+                exp = info.get("expires_at", 0)
+                print(f"   토큰 종류: {info.get('type')}, 만료: {'없음' if not exp else dt.datetime.fromtimestamp(exp)}")
+                print(f"   권한: {', '.join(info.get('scopes', []))}")
+            except InstagramError as e:
+                print(f"   (토큰 정보 확인 실패: {e})")
         lim = c.publishing_limit()
         if lim:
             print(f"   최근 24시간 API 게시 수: {lim.get('quota_usage')}")
