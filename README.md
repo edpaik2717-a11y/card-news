@@ -7,3 +7,6 @@
 - 캡션·해시태그: `content.json` 각 세트의 `instagram` 항목
 - 발행 상태: `auto-publisher/ig_state.json`
 - 필요한 Secrets: `IG_ACCESS_TOKEN` (필수), `IG_USER_ID` (선택), `GH_PAT` (선택, 토큰 자동 갱신)
+## Threads 글쓰기 규칙
+- 한 줄에 짧은 구절 하나 (15자 안팎), 생각이 바뀌면 빈 줄
+- 본문은 12줄 안팎으로 짧게. 자세한 이야기는 댓글 체인으로
