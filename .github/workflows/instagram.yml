@@ -1,4 +1,4 @@
-# 매일 오전 9시 10분(KST)에 카드뉴스 세트 1개를 인스타그램 캐러셀로 발행합니다.
+# 매일 오전 9시 10분(KST) 카드뉴스 캐러셀, 오후 8시(KST) 같은 주제 릴스를 인스타그램에 발행합니다.
 # PC가 꺼져 있어도 GitHub 서버에서 실행됩니다. (Threads 발행과는 따로 돌아감)
 #
 # 필요한 Secrets (Settings → Secrets and variables → Actions):
@@ -12,7 +12,8 @@ name: Instagram 자동발행
 
 on:
   schedule:
-    - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+    - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 카드뉴스 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+    - cron: "0 11 * * *"   # UTC 11:00 = 한국 20:00 릴스
   pull_request:            # PR 에서는 토큰·계정 확인만 (게시 안 함)
     paths:
       - "auto-publisher/instagram.py"
@@ -23,6 +24,11 @@ on:
         description: "실제 게시 없이 미리보기만"
         type: boolean
         default: true
+      mode:
+        description: "card=카드뉴스, reel=릴스, reel-test=릴스 영상 처리만 확인(게시 안 함)"
+        type: choice
+        options: [card, reel, reel-test]
+        default: card
 
 permissions:
   contents: write
@@ -43,6 +49,7 @@ jobs:
       PYTHONIOENCODING: utf-8
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      MODE: ${{ github.event.schedule == '0 11 * * *' && 'reel' || inputs.mode || 'card' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -87,22 +94,24 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           python instagram.py --status
-          python instagram.py --dry-run
+          if [ "$MODE" = "card" ]; then python instagram.py --dry-run; fi
+          if [ "$MODE" = "reel" ]; then python instagram.py --reel --dry-run; fi
+          if [ "$MODE" = "reel-test" ]; then python instagram.py --reel-test 1; fi
 
       - name: 다음 세트 발행
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
         run: |
           python instagram.py --status
-          python instagram.py --once
+          if [ "$MODE" = "reel" ]; then python instagram.py --reel; else python instagram.py --once; fi
 
       - name: 발행 상태(ig_state.json) 커밋
         if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ig_state.json 2>/dev/null || true
+          git add ig_state.json ig_reel_state.json 2>/dev/null || true
           if git diff --cached --quiet; then
-            echo "ig_state.json 변경 없음"
+            echo "발행 상태 변경 없음"
             exit 0
           fi
           git commit -m "Instagram 발행 상태 업데이트 ($(date +%F))"

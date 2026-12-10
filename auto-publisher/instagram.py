@@ -15,6 +15,9 @@
   python instagram.py --once        다음 세트 1개 발행 (하루 1번)
   python instagram.py --set 3       특정 세트 즉시 발행 (순서 상태는 안 바뀜)
   python instagram.py --reset       세트 1부터 다시
+  python instagram.py --reel        다음 세트 릴스 발행 (저녁 실행, 다음 날 아침 카드뉴스 예고)
+  python instagram.py --reel --dry-run   릴스 미리보기
+  python instagram.py --reel-test 1 세트 1 릴스 컨테이너만 만들어 처리 확인 (게시 안 함)
 """
 import argparse
 import datetime as dt
@@ -30,6 +33,7 @@ from publisher import BASE_DIR, log
 API_VERSION = os.getenv("IG_API_VERSION", "v27.0")
 CONTENT_FILE = BASE_DIR / "content.json"
 STATE_FILE = BASE_DIR / "ig_state.json"
+REEL_STATE_FILE = BASE_DIR / "ig_reel_state.json"
 CAPTION_LIMIT = 2200
 HASHTAG_LIMIT = 5
 
@@ -83,6 +87,14 @@ class InstagramClient:
         except InstagramError:
             return {}
 
+    def create_reel(self, video_url, caption):
+        res = self._req("POST", f"{self.user_id}/media", media_type="REELS",
+                        video_url=video_url, caption=caption, share_to_feed="true")
+        cid = res["id"]
+        log(f"  릴스 컨테이너 생성: {cid} (영상 처리 대기)")
+        self.wait_ready(cid, timeout=600)
+        return cid
+
     def wait_ready(self, container_id, timeout=300):
         start = time.time()
         while time.time() - start < timeout:
@@ -126,6 +138,50 @@ def build_caption(set_data):
     if len(tags) > HASHTAG_LIMIT:
         raise InstagramError(f"세트 {set_data['set']} 해시태그가 {HASHTAG_LIMIT}개를 넘습니다.")
     return caption
+
+
+def build_reel_caption(set_data):
+    ig = set_data["instagram"]
+    tags = ig.get("hashtags", [])[:HASHTAG_LIMIT]
+    return ig["reel_caption"].rstrip() + ("\n.\n.\n" + " ".join(tags) if tags else "")
+
+
+def load_reel_state():
+    if REEL_STATE_FILE.exists():
+        return json.loads(REEL_STATE_FILE.read_text(encoding="utf-8"))
+    return {"history": []}
+
+
+def run_reel(dry_run=False):
+    """릴스는 다음 날 아침 카드뉴스의 예고편: 아직 안 올린 세트를 순서대로 하루 1개."""
+    today = dt.date.today().isoformat()
+    sets = load_sets()
+    rstate = load_reel_state()
+    if not dry_run and any(h.get("date") == today for h in rstate["history"]):
+        log(f"[릴스] 오늘({today})은 이미 릴스를 올렸습니다. 건너뜀.")
+        return 0
+    done = {h["set"] for h in rstate["history"]}
+    todo = [s for s in sets if s["set"] not in done]
+    if not todo:
+        log("[릴스] 모든 세트의 릴스를 올렸습니다. 새 세트를 추가해 주세요.")
+        return 0
+    set_data = todo[0]
+    url = set_data["instagram"]["reel_video_url"]
+    caption = build_reel_caption(set_data)
+    log(f"[릴스] 세트 {set_data['set']} — {set_data['title']}")
+    check_images([url])
+    if dry_run:
+        log(f"  [DRY RUN] 영상 주소 확인 완료, 캡션 {len(caption)}자")
+        print("-" * 40 + "\n" + caption + "\n" + "-" * 40, flush=True)
+        return 0
+    c = InstagramClient()
+    cid = c.create_reel(url, caption)
+    media_id = c._req("POST", f"{c.user_id}/media_publish", creation_id=cid)["id"]
+    link = c.permalink(media_id)
+    log(f"  ✅ 릴스 게시 완료: {media_id} {link or ''}")
+    rstate["history"].append({"set": set_data["set"], "date": today, "media_id": media_id, "permalink": link})
+    REEL_STATE_FILE.write_text(json.dumps(rstate, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 
 def load_sets():
@@ -201,7 +257,18 @@ def main():
     g.add_argument("--check", action="store_true")
     g.add_argument("--status", action="store_true")
     g.add_argument("--reset", action="store_true")
+    g.add_argument("--reel-test", type=int)
+    ap.add_argument("--reel", action="store_true")
     a = ap.parse_args()
+
+    if a.reel:
+        return run_reel(dry_run=a.dry_run)
+    if a.reel_test:
+        st = {s["set"]: s for s in load_sets()}[a.reel_test]
+        c = InstagramClient()
+        cid = c.create_reel(st["instagram"]["reel_video_url"], build_reel_caption(st))
+        print(f"✅ 세트 {a.reel_test} 릴스 영상 처리 완료 (컨테이너 {cid}). 게시는 하지 않았어요.")
+        return 0
 
     if a.check:
         c = InstagramClient()
