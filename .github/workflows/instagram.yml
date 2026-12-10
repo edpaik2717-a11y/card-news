@@ -25,9 +25,9 @@ on:
         type: boolean
         default: true
       mode:
-        description: "card=카드뉴스, reel=릴스, reel-test=릴스 영상 처리만 확인(게시 안 함)"
+        description: "card=카드뉴스, reel=릴스, reel-test=릴스 영상 처리만 확인(게시 안 함), repost-reel-1=세트1 릴스 지우고 다시 올리기"
         type: choice
-        options: [card, reel, reel-test]
+        options: [card, reel, reel-test, repost-reel-1]
         default: card
 
 permissions:
@@ -102,7 +102,11 @@ jobs:
         if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
         run: |
           python instagram.py --status
-          if [ "$MODE" = "reel" ]; then python instagram.py --reel; else python instagram.py --once; fi
+          case "$MODE" in
+            reel) python instagram.py --reel ;;
+            repost-reel-*) python instagram.py --repost-reel "${MODE##*-}" ;;
+            *) python instagram.py --once ;;
+          esac
 
       - name: 발행 상태(ig_state.json) 커밋
         if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
