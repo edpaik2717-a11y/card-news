@@ -57,7 +57,7 @@ class InstagramClient:
         params["access_token"] = self.token
         url = f"{self.graph}/{path}"
         for attempt in range(3):
-            r = requests.request(method, url, params=params if method == "GET" else None,
+            r = requests.request(method, url, params=params if method in ("GET", "DELETE") else None,
                                  data=params if method == "POST" else None, timeout=60)
             if r.status_code == 200:
                 return r.json()
@@ -258,11 +258,31 @@ def main():
     g.add_argument("--status", action="store_true")
     g.add_argument("--reset", action="store_true")
     g.add_argument("--reel-test", type=int)
+    g.add_argument("--repost-reel", type=int, help="세트 N 릴스를 지우고 다시 올림 (기존 게시물은 ig_reel_state 기록 기준)")
     ap.add_argument("--reel", action="store_true")
     a = ap.parse_args()
 
     if a.reel:
         return run_reel(dry_run=a.dry_run)
+    if a.repost_reel:
+        n = a.repost_reel
+        st = {s["set"]: s for s in load_sets()}[n]
+        rstate = load_reel_state()
+        old = [h for h in rstate["history"] if h["set"] == n]
+        c = InstagramClient()
+        for h in old:
+            c._req("DELETE", h["media_id"])
+            log(f"[릴스] 기존 세트 {n} 릴스 삭제: {h['media_id']}")
+        cid = c.create_reel(st["instagram"]["reel_video_url"], build_reel_caption(st))
+        media_id = c._req("POST", f"{c.user_id}/media_publish", creation_id=cid)["id"]
+        link = c.permalink(media_id)
+        log(f"  ✅ 세트 {n} 릴스 다시 게시: {media_id} {link or ''}")
+        date = old[0]["date"] if old else dt.date.today().isoformat()
+        rstate["history"] = [h for h in rstate["history"] if h["set"] != n] + [
+            {"set": n, "date": date, "media_id": media_id, "permalink": link}]
+        rstate["history"].sort(key=lambda h: h["set"])
+        REEL_STATE_FILE.write_text(json.dumps(rstate, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return 0
     if a.reel_test:
         st = {s["set"]: s for s in load_sets()}[a.reel_test]
         c = InstagramClient()
