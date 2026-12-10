@@ -271,8 +271,17 @@ def main():
         old = [h for h in rstate["history"] if h["set"] == n]
         c = InstagramClient()
         for h in old:
-            c._req("DELETE", h["media_id"])
-            log(f"[릴스] 기존 세트 {n} 릴스 삭제: {h['media_id']}")
+            try:
+                c._req("DELETE", h["media_id"])
+                log(f"[릴스] 기존 세트 {n} 릴스 삭제: {h['media_id']}")
+            except InstagramError:
+                try:
+                    c._req("GET", h["media_id"], fields="id")
+                except InstagramError:
+                    log(f"[릴스] 기존 세트 {n} 릴스는 이미 지워져 있음: {h['media_id']}")
+                    continue
+                raise InstagramError(f"기존 세트 {n} 릴스({h.get('permalink')})를 API로 지울 수 없어요. "
+                                     "인스타 앱에서 직접 삭제한 뒤 다시 실행해 주세요.")
         cid = c.create_reel(st["instagram"]["reel_video_url"], build_reel_caption(st))
         media_id = c._req("POST", f"{c.user_id}/media_publish", creation_id=cid)["id"]
         link = c.permalink(media_id)
