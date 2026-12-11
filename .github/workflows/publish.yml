@@ -1,4 +1,4 @@
-# 매일 오전 9시(KST)에 카드뉴스 세트 1개를 Threads에 발행합니다.
+# 매일 오전 7시 17분(KST)에 카드뉴스 세트 1개를 Threads에 발행합니다.
 # PC가 꺼져 있어도 GitHub 서버에서 실행됩니다.
 #
 # 필요한 Secrets (Settings → Secrets and variables → Actions):
@@ -12,7 +12,7 @@ name: Threads 자동발행
 
 on:
   schedule:
-    - cron: "0 0 * * *"   # UTC 00:00 = 한국 09:00 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+    - cron: "17 22 * * *"   # UTC 22:17 = 한국 07:17 (GitHub 예약은 최대 1시간쯤 늦어질 수 있어 9시 알림 전에 끝나도록 앞당김)
   workflow_dispatch:
     inputs:
       dry_run:

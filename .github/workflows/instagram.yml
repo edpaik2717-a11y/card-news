@@ -1,4 +1,4 @@
-# 매일 오전 9시 10분(KST) 카드뉴스 캐러셀, 오후 8시(KST) 같은 주제 릴스를 인스타그램에 발행합니다.
+# 매일 오전 7시 27분(KST) 카드뉴스 캐러셀, 오후 8시(KST) 같은 주제 릴스를 인스타그램에 발행합니다.
 # PC가 꺼져 있어도 GitHub 서버에서 실행됩니다. (Threads 발행과는 따로 돌아감)
 #
 # 필요한 Secrets (Settings → Secrets and variables → Actions):
@@ -12,7 +12,7 @@ name: Instagram 자동발행
 
 on:
   schedule:
-    - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 카드뉴스 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
+    - cron: "27 22 * * *"   # UTC 22:27 = 한국 07:27 카드뉴스 (GitHub 예약은 최대 1시간쯤 늦어질 수 있어 9시 알림 전에 끝나도록 앞당김)
     - cron: "0 11 * * *"   # UTC 11:00 = 한국 20:00 릴스
   pull_request:            # PR 에서는 토큰·계정 확인만 (게시 안 함)
     paths:
