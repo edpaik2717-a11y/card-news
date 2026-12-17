@@ -1,12 +1,18 @@
 {
-  "next_index": 1,
-  "last_published_date": "2026-12-11",
+  "next_index": 2,
+  "last_published_date": "2026-12-17",
   "history": [
     {
       "set": 1,
       "date": "2026-12-11",
       "media_id": "17942583369123123",
       "permalink": "https://www.instagram.com/p/Dgye0UimzF7/"
+    },
+    {
+      "set": 2,
+      "date": "2026-12-17",
+      "media_id": "18126079079036327",
+      "permalink": "https://www.instagram.com/p/DhCALZbIfqq/"
     }
   ]
 }
