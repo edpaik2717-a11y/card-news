@@ -27,7 +27,7 @@ on:
       mode:
         description: "card=카드뉴스, reel=릴스, reel-test=릴스 영상 처리만 확인(게시 안 함), repost-reel-1=세트1 릴스 지우고 다시 올리기"
         type: choice
-        options: [card, reel, reel-test, repost-reel-1]
+        options: [card, card-catchup, reel, reel-test, repost-reel-1]
         default: card
 
 permissions:
@@ -104,6 +104,7 @@ jobs:
           python instagram.py --status
           case "$MODE" in
             reel) python instagram.py --reel ;;
+            card-catchup) python instagram.py --once --catchup ;;
             repost-reel-*) python instagram.py --repost-reel "${MODE##*-}" ;;
             *) python instagram.py --once ;;
           esac
