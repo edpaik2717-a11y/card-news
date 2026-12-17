@@ -228,13 +228,13 @@ def publish_set(set_data, dry_run=False):
     return {"media_id": media_id, "permalink": link}
 
 
-def run_next(dry_run=False):
+def run_next(dry_run=False, catchup=False):
     sets, state = load_sets(), load_state()
     today = dt.date.today().isoformat()
     if state["next_index"] >= len(sets):
         log(f"[인스타] {len(sets)}세트 모두 발행 완료. 새 세트를 content.json 에 추가해 주세요.")
         return 0
-    if not dry_run and state["last_published_date"] == today:
+    if not dry_run and not catchup and state["last_published_date"] == today:
         log(f"[인스타] 오늘({today})은 이미 발행했습니다. 건너뜀.")
         return 0
     set_data = sets[state["next_index"]]
@@ -260,6 +260,7 @@ def main():
     g.add_argument("--reel-test", type=int)
     g.add_argument("--repost-reel", type=int, help="세트 N 릴스를 지우고 다시 올림 (기존 게시물은 ig_reel_state 기록 기준)")
     ap.add_argument("--reel", action="store_true")
+    ap.add_argument("--catchup", action="store_true", help="밀린 세트 따라잡기: 오늘 이미 올렸어도 다음 세트를 올림")
     a = ap.parse_args()
 
     if a.reel:
@@ -333,7 +334,7 @@ def main():
             return 1
         publish_set(sets[a.set])
         return 0
-    return run_next(dry_run=a.dry_run)
+    return run_next(dry_run=a.dry_run, catchup=a.catchup)
 
 
 if __name__ == "__main__":
