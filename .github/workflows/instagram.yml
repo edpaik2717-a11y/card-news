@@ -1,4 +1,4 @@
-# 매일 오전 9시 10분(KST) 카드뉴스 캐러셀, 오후 8시(KST) 같은 주제 릴스를 인스타그램에 발행합니다.
+# 매일 오전 9시 10분(KST) 카드뉴스 캐러셀, 오후 7시(KST) 같은 주제 릴스를 인스타그램에 발행합니다.
 # PC가 꺼져 있어도 GitHub 서버에서 실행됩니다. (Threads 발행과는 따로 돌아감)
 #
 # 필요한 Secrets (Settings → Secrets and variables → Actions):
@@ -13,7 +13,7 @@ name: Instagram 자동발행
 on:
   schedule:
     - cron: "10 0 * * *"   # UTC 00:10 = 한국 09:10 카드뉴스 (GitHub 사정으로 몇 분~수십 분 늦을 수 있음)
-    - cron: "0 11 * * *"   # UTC 11:00 = 한국 20:00 릴스
+    - cron: "0 10 * * *"   # UTC 10:00 = 한국 19:00 릴스
   pull_request:            # PR 에서는 토큰·계정 확인만 (게시 안 함)
     paths:
       - "auto-publisher/instagram.py"
@@ -49,7 +49,7 @@ jobs:
       PYTHONIOENCODING: utf-8
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
-      MODE: ${{ github.event.schedule == '0 11 * * *' && 'reel' || inputs.mode || 'card' }}
+      MODE: ${{ github.event.schedule == '0 10 * * *' && 'reel' || inputs.mode || 'card' }}
 
     steps:
       - uses: actions/checkout@v4
