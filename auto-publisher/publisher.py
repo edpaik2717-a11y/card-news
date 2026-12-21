@@ -1,8 +1,8 @@
 """
 Threads API 게시 로직
-- 로컬 PNG → 공개 URL (imgur 또는 catbox) 업로드
-- 이미지 7장을 캐러셀 1개로 게시 + 본문 텍스트
+- 본문은 텍스트 전용 게시물로 발행 (이미지 첨부 없음)
 - 본문 게시 후 댓글 → 대댓글 → 대대댓글 ... 순서로 체인 게시
+- 아래 이미지 호스팅 함수는 upload_images.py / check_github.py 가 쓰므로 남겨둠
 """
 import base64
 import json
@@ -250,27 +250,6 @@ class ThreadsClient:
         res = self._req("POST", f"{self.user_id}/threads_publish", creation_id=creation_id)
         return res["id"]
 
-    def create_image_item(self, image_url):
-        res = self._req("POST", f"{self.user_id}/threads",
-                        media_type="IMAGE", image_url=image_url, is_carousel_item="true")
-        return res["id"]
-
-    def post_carousel(self, image_urls, text):
-        if not 2 <= len(image_urls) <= 20:
-            raise ThreadsError("캐러셀은 이미지 2~20장이어야 합니다.")
-        children = []
-        for i, url in enumerate(image_urls, 1):
-            cid = self.create_image_item(url)
-            log(f"  이미지 컨테이너 {i}/{len(image_urls)} 생성: {cid}")
-            children.append(cid)
-        for cid in children:
-            self.wait_ready(cid)
-        res = self._req("POST", f"{self.user_id}/threads",
-                        media_type="CAROUSEL", children=",".join(children), text=text)
-        carousel_id = res["id"]
-        self.wait_ready(carousel_id)
-        return self.publish(carousel_id)
-
     def post_text(self, text, reply_to_id=None):
         params = dict(media_type="TEXT", text=text)
         if reply_to_id:
@@ -294,23 +273,17 @@ def publish_set(set_data, dry_run=False, progress=None, on_progress=None):
     """progress: 이전에 중간 실패한 경우의 진행 상황 {post_id, reply_ids} → 이어서 게시."""
     progress = dict(progress or {"post_id": None, "reply_ids": []})
     save = on_progress or (lambda _p: None)
-    png_dir = Path(os.getenv("PNG_DIR", BASE_DIR / "png"))
-    if not png_dir.is_absolute():
-        png_dir = BASE_DIR / png_dir
     reply_delay = int(os.getenv("REPLY_DELAY_SECONDS", "10"))
 
-    images = [png_dir / name for name in set_data["images"]]
-    ready_urls = set_data.get("image_urls") or []
-    missing = [p.name for p in images if not p.exists()]
-    if missing and len(ready_urls) != len(images):
-        raise ThreadsError(f"PNG 파일 없음: {missing} (폴더: {png_dir})")
     for t in [set_data["text"], *set_data["replies"]]:
         if len(t) > 500:
             raise ThreadsError(f"500자 초과 텍스트: {t[:40]}...")
 
     log(f"세트 {set_data['set']} 발행 시작 — {set_data['title']}")
     if dry_run:
-        log(f"  [DRY RUN] 이미지 {len(images)}장, 본문 {len(set_data['text'])}자, 댓글 {len(set_data['replies'])}개")
+        log(f"  [DRY RUN] 텍스트 전용 본문 {len(set_data['text'])}자, 댓글 {len(set_data['replies'])}개")
+        for line in set_data["text"].splitlines():
+            log(f"  [DRY RUN] | {line}")
         for i, r in enumerate(set_data["replies"], 1):
             log(f"  [DRY RUN] {'  ' * (i - 1)}└ {r}")
         return {"post_id": "dry-run", "reply_ids": []}
@@ -320,11 +293,7 @@ def publish_set(set_data, dry_run=False, progress=None, on_progress=None):
         post_id = progress["post_id"]
         log(f"  본문은 이미 게시됨 ({post_id}) → 남은 댓글부터 이어서 게시")
     else:
-        # upload_images.py 로 미리 올려둔 URL 이 있으면 그대로 사용
-        if len(ready_urls) != len(images) and (env_value("IMAGE_HOST") or "github").lower() == "github":
-            raise ThreadsError("이미지 URL 이 아직 없어요. 먼저 python upload_images.py 를 실행해 주세요.")
-        urls = ready_urls if len(ready_urls) == len(images) else [get_public_url(p) for p in images]
-        post_id = client.post_carousel(urls, set_data["text"])
+        post_id = client.post_text(set_data["text"])
         progress["post_id"] = post_id
         save(progress)
         log(f"  본문 게시 완료: {post_id} {client.get_permalink(post_id) or ''}")
