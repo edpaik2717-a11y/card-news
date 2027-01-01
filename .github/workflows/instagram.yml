@@ -53,6 +53,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 늦게 시작한 실행도 방금 커밋된 최신 발행 기록(state)을 보도록 main 최신본을 받음 (중복 발행 방지)
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
